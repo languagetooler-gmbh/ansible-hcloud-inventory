@@ -29,22 +29,37 @@ def clean_name(name):
 
 
 def hostvars(server):
-    s = server.data_model
-    return (clean_name(s.name), {
-        'ansible_host': s.public_net.ipv4.ip,
-        'hcloud_server_type': s.server_type.data_model.name,
-        'hcloud_data_center': s.datacenter.data_model.name,
-        'hcloud_location': s.datacenter.data_model.location.data_model.name
+    return (clean_name(server['name']), {
+        'ansible_host': server['public_net']['ipv4']['ip'],
+        'hcloud_server_type': server['server_type']['name'],
+        'hcloud_location': server['location']['name']
     })
+
+
+def get_all_servers(client):
+    """Return raw server data so hcloud 2.8 retains the new location field."""
+    servers = []
+    page = 1
+
+    while page:
+        response = client.servers._client.request(
+            url='/servers',
+            method='GET',
+            params={'page': page, 'per_page': client.servers.max_per_page}
+        )
+        servers.extend(response['servers'])
+        page = response.get('meta', {}).get('pagination', {}).get('next_page')
+
+    return servers
 
 
 def matches(selectors, server):
     """
     :param selectors: section from configuration file, with label-value pairs
-    :param server: BoundServer from hcloud API
+    :param server: server dictionary from hcloud API
     :return: if a server satisfies set of criteria as specified in a configuration section
     """
-    labels = server.data_model.labels.items()
+    labels = server['labels'].items()
     # get diff in set of items
     diff = selectors ^ labels
     # any difference must not be in specified criteria, i.e. only additional labels for server are ok
@@ -56,7 +71,7 @@ def main():
     token = config['hcloud']['token']
 
     client = Client(token)
-    all_servers = client.servers.get_all()
+    all_servers = get_all_servers(client)
     filters = []
     if config.has_section('filters'):
         filters = config.items('filters')
@@ -80,7 +95,7 @@ def main():
         groups[group] = []
         for server in servers:
             if matches(selectors, server):
-                name = clean_name(server.data_model.name)
+                name = clean_name(server['name'])
                 groups[group].append(name)
                 ungrouped.discard(name)
 
